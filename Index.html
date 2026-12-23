@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Vocal Trainer">
+<title>Vocal Trainer</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--text:#14202b;--muted:#55636f;--line:#d5dce2;--accent:#0b6e99;--soft:#dcebf2;--on:#fff;--good:#1b8a4b;--off:#b86a00}
+@media(prefers-color-scheme:dark){:root{--bg:#0f171d;--card:#18232b;--text:#eef3f6;--muted:#a3b1bb;--line:#2c3a44;--accent:#5fc3ee;--soft:#17394a;--on:#06222f;--good:#5bd38c;--off:#f2ac4a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px max(32px,env(safe-area-inset-bottom))}
+h1{font-size:24px;margin:0}
+h2{font-size:18px;margin:0}
+button{font:inherit;color:inherit;min-height:46px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:transparent}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;align-items:center;gap:8px}
+.between{justify-content:space-between}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:16px}
+.muted{color:var(--muted);font-size:14px}
+.main{flex:1;background:var(--accent);color:var(--on);border:0;font-weight:600}
+.sq{width:46px;padding:0;font-size:20px}
+#clock{font-size:20px;font-variant-numeric:tabular-nums}
+#phase{font-size:20px;font-weight:600;min-height:30px;margin-top:8px}
+canvas{display:block;width:100%;height:180px}
+#result{min-height:24px;margin:10px 0}
+.ex{display:flex;align-items:center;width:100%;border:0;border-radius:10px;text-align:left;padding:10px 12px}
+.ex span:first-child{flex:1}
+.ex[aria-pressed=true]{background:var(--soft);font-weight:600}
+.pass{padding:8px 10px;border-radius:10px;color:var(--muted)}
+.pass.on{background:var(--soft);color:var(--text);font-weight:600}
+audio{width:100%;margin-top:10px}
+#bars{display:flex;align-items:flex-end;gap:8px;margin-top:10px}
+#bars>div{flex:1;max-width:56px;text-align:center;font-size:12px;color:var(--muted)}
+#bars i{display:block;background:var(--accent);border-radius:4px 4px 0 0;margin:2px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div class="row between"><h1>Vocal Trainer</h1><div id="streak" class="muted"></div></div>
+
+<div class="card row between">
+  <div><div class="muted">Your lowest easy note</div><h2 id="base" aria-live="polite"></h2></div>
+  <div class="row">
+    <button id="down" class="sq" aria-label="Lower start note">−</button>
+    <button id="hear">Hear it</button>
+    <button id="up" class="sq" aria-label="Raise start note">+</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row between"><h2 id="name"></h2><div id="clock"></div></div>
+  <div id="tip" class="muted"></div>
+  <div id="lane">
+    <div id="phase">Press start</div>
+    <canvas id="cv" role="img" aria-label="Pitch lane"></canvas>
+    <div class="muted">Bars are the target. Your line is green on pitch, amber off.</div>
+  </div>
+  <div id="song" hidden>
+    <div id="passes" style="margin:10px 0"></div>
+    <button id="rec" style="width:100%">Record a take</button>
+    <audio id="play" controls hidden></audio>
+  </div>
+  <div id="result" aria-live="polite"></div>
+  <div class="row"><button id="go" class="main">Start</button><button id="mic">Turn on mic</button></div>
+  <div id="micmsg" class="muted" aria-live="polite" style="margin-top:8px"></div>
+</div>
+
+<div class="card" id="list" style="padding:8px"></div>
+<div class="card"><h2>Pitch scores</h2><div id="none" class="muted">Practice with the mic on and your scores will show up here.</div><div id="bars"></div></div>
+</main>
+
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const N=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const nm=m=>N[m%12]+(Math.floor(m/12)-1);
+const hz=m=>440*Math.pow(2,(m-69)/12);
+const EX=[
+ {n:'Straw or lip trill slides',m:2,k:'glide',c:5,tip:'Hum through a straw or buzz your lips, sliding up and back.'},
+ {n:'Five-note hum',m:2,k:'seq',p:[0,2,4,5,7,5,4,2,0],d:.5,c:5,tip:'Lips closed, jaw loose. Feel the buzz around your nose and lips.'},
+ {n:'Match the note',m:3,k:'match',tip:'Listen, hear it in your head, then sing "ooh" and hold it steady.'},
+ {n:'Copy the melody',m:3,k:'mel',tip:'Four notes. Sing them back on "nah" at speaking volume.'},
+ {n:'Easy high notes',m:2,k:'seq',p:[0,4,7,12,7,4,0],d:.55,c:3,tip:'Sing "mum". Stay light at the top. If it strains, lower your start note.'},
+ {n:'One line of a song you know',m:3,k:'song',tip:'Pick one line and stay on it for all five passes.'}
+];
+const PASS=['Speak it in rhythm','Hum just the tune','Sing the tune on "mum"','Sing the real words','Record it and listen back'];
+
+const KEY='vocal-trainer';
+let S={base:48,days:{}};
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.days&&x.base)S=x;}catch(e){}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+function dk(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function today(){const k=dk(new Date());return S.days[k]||(S.days[k]={done:[],h:0,a:0});}
+
+let cur=0,run=false,left=0,rep=0,R=null,trace=[],last=0;
+let ac=null,master=null,nodes=[],an=null,buf=null,stream=null,micOn=false,want='playback',wl=null,mr=null;
+
+function audio(){
+  try{if(navigator.audioSession)navigator.audioSession.type=want;}catch(e){}
+  if(!ac){
+    const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
+    ac=new C();master=ac.createGain();master.gain.value=.5;master.connect(ac.destination);
+  }
+  if(ac.state!=='running')ac.resume();
+  return true;
+}
+function tone(m,t,d,m2){
+  const o=ac.createOscillator(),f=ac.createBiquadFilter(),g=ac.createGain();
+  o.type='sawtooth';f.type='lowpass';f.frequency.value=1500;
+  o.frequency.setValueAtTime(hz(m),t);
+  if(m2!==undefined)o.frequency.exponentialRampToValueAtTime(hz(m2),t+d);
+  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(.4,t+.03);
+  g.gain.setValueAtTime(.4,t+Math.max(.04,d-.07));g.gain.linearRampToValueAtTime(.0001,t+d);
+  o.connect(f);f.connect(g);g.connect(master);o.start(t);o.stop(t+d+.02);
+  nodes.push(o);o.onended=()=>{nodes=nodes.filter(x=>x!==o);};
+}
+function hush(){nodes.forEach(o=>{try{o.stop();}catch(e){}});nodes=[];}
+
+function build(){
+  const e=EX[cur];let ns=[];
+  if(e.k==='match')ns=[{m:S.base+Math.floor(Math.random()*10),d:2.4}];
+  else if(e.k==='mel'){
+    const s=[0,2,4,5,7],r=S.base+Math.floor(Math.random()*4);let i=Math.floor(Math.random()*5);
+    for(let j=0;j<4;j++){
+      ns.push({m:r+s[i],d:.75});
+      let q;do{q=i+Math.floor(Math.random()*5)-2;}while(q<0||q>4||q===i);
+      i=q;
+    }
+  }else{
+    const x=rep%(2*e.c),r=S.base+(x<=e.c?x:2*e.c-x);
+    if(e.k==='glide')ns=[{m:r,m2:r+7,d:1.4},{m:r+7,m2:r,d:1.4}];
+    else ns=e.p.map(p=>({m:r+p,d:e.d}));
+  }
+  let t=0;ns.forEach(o=>{o.s=t;t+=o.d;});
+  return {ns:ns,total:t};
+}
+function target(t){
+  for(const o of R.ns)if(t>=o.s&&t<o.s+o.d){
+    const f=(t-o.s)/o.d,g=o.m2!==undefined;
+    return {m:g?o.m+(o.m2-o.m)*f:o.m,ok:g||(t-o.s)>Math.min(.4,o.d*.3)};
+  }
+  return null;
+}
+function startRep(){
+  R=build();trace=[];R.h=0;R.a=0;R.b=0;
+  R.t0=ac.currentTime+.2;R.turn=R.t0+R.total+.5;R.end=R.turn+R.total+.7;
+  R.ns.forEach(o=>tone(o.m,R.t0+o.s,o.d,o.m2));
+  $('cv').setAttribute('aria-label','Target notes: '+R.ns.map(o=>nm(o.m)).join(', '));
+}
+function endRep(){
+  rep++;
+  if(!micOn)return;
+  if(R.a>8){
+    const p=Math.round(100*R.h/R.a),c=Math.round(100*R.b/R.a),d=today();
+    d.h+=R.h;d.a+=R.a;save();progress();
+    $('result').textContent=p+'% on pitch'+(Math.abs(c)<15?', nicely centered.':c<0?', running flat. Aim a touch higher.':', running sharp. Ease off a touch.');
+  }else $('result').textContent='No clear pitch heard. Move closer to the phone.';
+}
+function pitch(){
+  an.getFloatTimeDomainData(buf);
+  const W=1024,sr=ac.sampleRate,lo=Math.floor(sr/700),hi=Math.min(Math.floor(sr/65),buf.length-W-1);
+  let e=0;for(let i=0;i<W;i++)e+=buf[i]*buf[i];
+  if(Math.sqrt(e/W)<.006)return null;
+  const D=new Float32Array(hi+1);let sum=0;D[0]=1;
+  for(let L=1;L<=hi;L++){
+    let d=0;for(let i=0;i<W;i+=2){const x=buf[i]-buf[i+L];d+=x*x;}
+    sum+=d;D[L]=sum?d*L/sum:1;
+  }
+  for(let L=lo;L<hi;L++)if(D[L]<.18){
+    while(L+1<hi&&D[L+1]<D[L])L++;
+    const a=D[L-1],b=D[L],c=D[L+1],q=a+c-2*b,sh=q?(a-c)/(2*q):0;
+    return 69+12*Math.log2(sr/(L+sh)/440);
+  }
+  return null;
+}
+function draw(now){
+  const cv=$('cv'),w=cv.clientWidth,h=180,dp=window.devicePixelRatio||1;
+  if(!w)return;
+  if(cv.width!==Math.round(w*dp)){cv.width=Math.round(w*dp);cv.height=Math.round(h*dp);}
+  const x=cv.getContext('2d');x.setTransform(dp,0,0,dp,0,0);x.clearRect(0,0,w,h);
+  if(!R)return;
+  const cs=getComputedStyle(document.documentElement),C=v=>cs.getPropertyValue(v).trim();
+  const all=[];R.ns.forEach(o=>{all.push(o.m);if(o.m2!==undefined)all.push(o.m2);});
+  const lo=Math.min(...all)-3,hi=Math.max(...all)+3;
+  const X=t=>6+t/R.total*(w-12),Y=m=>h-8-(m-lo)/(hi-lo)*(h-26);
+  const t=now>=R.turn-.05?now-R.turn:now-R.t0;
+  x.lineCap='round';x.font='12px system-ui,sans-serif';x.textAlign='center';
+  R.ns.forEach(o=>{
+    const on=t>=o.s&&t<o.s+o.d,g=o.m2!==undefined;
+    x.strokeStyle=C(on?'--accent':'--line');x.lineWidth=9;x.beginPath();
+    x.moveTo(X(o.s)+5,Y(o.m));x.lineTo(X(o.s+o.d)-5,Y(g?o.m2:o.m));x.stroke();
+    if(!g){x.fillStyle=C('--muted');x.fillText(nm(o.m),X(o.s+o.d/2),Y(o.m)-10);}
+  });
+  if(t>=0&&t<=R.total){x.strokeStyle=C('--muted');x.lineWidth=1;x.beginPath();x.moveTo(X(t),4);x.lineTo(X(t),h-4);x.stroke();}
+  x.lineWidth=3;
+  for(let i=1;i<trace.length;i++){
+    const p=trace[i-1],q=trace[i];if(q.t-p.t>.15)continue;
+    x.strokeStyle=C(q.ok?'--good':'--off');x.beginPath();x.moveTo(X(p.t),Y(p.m));x.lineTo(X(q.t),Y(q.m));x.stroke();
+  }
+}
+
+function clock(){const s=Math.max(0,Math.ceil(left));$('clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+function passes(){
+  const e=EX[5].m*60,i=Math.min(4,Math.floor((e-left)/(e/5)));
+  [...$('passes').children].forEach((d,j)=>d.classList.toggle('on',j===i));
+}
+function loop(ts){
+  if(!run)return;
+  left-=Math.max(0,Math.min(.25,(ts-last)/1000));last=ts;clock();
+  if(EX[cur].k==='song'){passes();if(left<=0)return finish();}
+  else{
+    const now=ac.currentTime;
+    if(now>=R.end){endRep();if(left<=0)return finish();startRep();}
+    const tt=now-R.turn;
+    $('phase').textContent=tt<-.05?'Listen':'Your turn';
+    if(micOn&&tt>=0&&tt<=R.total+.08){
+      const at=Math.max(0,tt-.08),p=pitch(),g=target(at);
+      if(p!==null&&g){
+        let d=p-g.m;d-=12*Math.round(d/12);
+        const ok=Math.abs(d)<=.5;
+        trace.push({t:at,m:g.m+Math.max(-2.8,Math.min(2.8,d)),ok:ok});
+        if(g.ok){R.a++;if(ok)R.h++;R.b+=d;}
+      }
+    }
+    draw(now);
+  }
+  requestAnimationFrame(loop);
+}
+async function awake(on){
+  try{
+    if(on&&navigator.wakeLock)wl=await navigator.wakeLock.request('screen');
+    else if(!on&&wl){wl.release();wl=null;}
+  }catch(e){}
+}
+function stop(){run=false;hush();awake(false);$('go').textContent='Start';$('phase').textContent='Paused';}
+function finish(){
+  stop();
+  const d=today(),was=EX[cur].n;
+  if(!d.done.includes(cur))d.done.push(cur);
+  save();progress();
+  if(cur<5){select(cur+1);$('result').textContent=was+' done.';}
+  else{left=EX[5].m*60;clock();passes();list();$('result').textContent='Session done. See you tomorrow.';}
+}
+function select(i){
+  if(run)stop();
+  stopRec();
+  cur=i;rep=0;R=null;trace=[];left=EX[i].m*60;
+  const s=EX[i].k==='song';
+  $('name').textContent=EX[i].n;$('tip').textContent=EX[i].tip;
+  $('result').textContent='';$('phase').textContent='Press start';
+  $('lane').hidden=s;$('song').hidden=!s;
+  clock();list();if(s)passes();else draw(0);
+}
+function list(){
+  const d=today().done;
+  [...$('list').children].forEach((b,i)=>{
+    b.setAttribute('aria-pressed',String(i===cur));
+    b.lastChild.textContent=d.includes(i)?'✓ Done':EX[i].m+' min';
+  });
+}
+function progress(){
+  const did=d=>{const x=S.days[dk(d)];return !!(x&&x.done.length);};
+  const d=new Date();let n=0;
+  if(!did(d))d.setDate(d.getDate()-1);
+  while(did(d)){n++;d.setDate(d.getDate()-1);}
+  $('streak').textContent=n?n+'-day streak':'Start your streak today';
+  const ks=Object.keys(S.days).sort().filter(k=>S.days[k].a>8).slice(-7);
+  $('none').hidden=ks.length>0;$('bars').textContent='';
+  ks.forEach(k=>{
+    const p=Math.round(100*S.days[k].h/S.days[k].a),c=document.createElement('div'),b=document.createElement('i');
+    b.style.height=Math.max(3,p)+'px';
+    c.append(p+'%',b,k.slice(5).replace('-','/'));$('bars').appendChild(c);
+  });
+}
+
+function micOff(msg){
+  stopRec();micOn=false;
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=null;want='playback';
+  $('mic').textContent='Turn on mic';$('micmsg').textContent=msg;
+}
+async function micStart(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('micmsg').textContent='The mic needs a secure https:// address.';return false;}
+  want='play-and-record';
+  if(!audio()){$('micmsg').textContent='This browser has no audio support.';return false;}
+  $('micmsg').textContent='Asking for mic access.';
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    an=ac.createAnalyser();an.fftSize=2048;buf=new Float32Array(2048);
+    ac.createMediaStreamSource(stream).connect(an);
+    stream.getAudioTracks()[0].onended=()=>micOff('The mic stopped. Turn it on again.');
+    micOn=true;$('mic').textContent='Mic on';
+    $('micmsg').textContent='Sing during "Your turn" and watch your line.';
+    return true;
+  }catch(e){micOff('Mic access was blocked. Allow it in your browser settings and try again.');return false;}
+}
+function stopRec(){if(mr&&mr.state!=='inactive')mr.stop();}
+
+$('mic').onclick=()=>{if(micOn)micOff('Mic off.');else micStart();};
+$('rec').onclick=async()=>{
+  if(mr&&mr.state==='recording')return stopRec();
+  if(!window.MediaRecorder){$('result').textContent='Recording is not supported here. Use your voice memo app.';return;}
+  if(!micOn&&!(await micStart()))return;
+  const parts=[];mr=new MediaRecorder(stream);
+  mr.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};
+  mr.onstop=()=>{
+    const a=$('play');if(a.src)URL.revokeObjectURL(a.src);
+    a.src=URL.createObjectURL(new Blob(parts,{type:mr.mimeType}));a.hidden=false;
+    $('rec').textContent='Record a take';
+  };
+  mr.start();$('rec').textContent='Stop recording';
+};
+$('go').onclick=()=>{
+  if(run)return stop();
+  if(!audio()){$('result').textContent='This browser cannot play the guide notes.';return;}
+  hush();run=true;last=performance.now();awake(true);
+  $('go').textContent='Pause';$('result').textContent='';
+  if(EX[cur].k!=='song')startRep();
+  requestAnimationFrame(loop);
+};
+function shift(d){
+  S.base=Math.max(40,Math.min(60,S.base+d));save();$('base').textContent=nm(S.base);
+  if(!run&&audio()){hush();tone(S.base,ac.currentTime+.05,.9);}
+}
+$('down').onclick=()=>shift(-1);
+$('up').onclick=()=>shift(1);
+$('hear').onclick=()=>shift(0);
+
+EX.forEach((e,i)=>{
+  const b=document.createElement('button'),a=document.createElement('span'),c=document.createElement('span');
+  b.className='ex';a.textContent=e.n;c.className='muted';b.append(a,c);
+  b.onclick=()=>select(i);$('list').appendChild(b);
+});
+PASS.forEach((p,i)=>{const d=document.createElement('div');d.className='pass';d.textContent=(i+1)+'. '+p;$('passes').appendChild(d);});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&run)stop();});
+window.addEventListener('resize',()=>draw(ac?ac.currentTime:0));
+
+$('base').textContent=nm(S.base);
+progress();
+const next=EX.findIndex((e,i)=>!today().done.includes(i));
+select(next<0?0:next);
+})();
+</script>
+</body>
+</html>
